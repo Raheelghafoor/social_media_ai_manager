@@ -1,0 +1,16 @@
+{
+  "name": "n8n-local",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "start": "node -r dotenv/config node_modules/.bin/n8n"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "dotenv": "^17.2.3",
+    "n8n": "^2.3.6"
+  }
+}

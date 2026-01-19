@@ -1,0 +1,377 @@
+{
+  "name": "AI Social Media Posting Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "post-now",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-manual-trigger",
+      "name": "Webhook: Manual Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "manual-post-trigger",
+      "notes": "Webhook endpoint /post-now for manual posting. Accepts JSON with 'topic' field."
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 24
+            }
+          ]
+        }
+      },
+      "id": "schedule-daily-trigger",
+      "name": "Schedule: Daily Post",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 500],
+      "notes": "Triggers daily at the configured time. Default topic can be set in the Set node."
+    },
+    {
+      "parameters": {
+        "mode": "append",
+        "options": {}
+      },
+      "id": "merge-triggers",
+      "name": "Merge Triggers",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2.1,
+      "position": [460, 400],
+      "notes": "Merges webhook and schedule triggers into a single flow. Uses append mode to combine both inputs."
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "set-topic",
+              "name": "topic",
+              "value": "={{ $json.body?.topic || $json.topic || 'Share an inspiring message about innovation and technology' }}",
+              "type": "string"
+            },
+            {
+              "id": "set-model",
+              "name": "model",
+              "value": "deepseek/deepseek-chat",
+              "type": "string"
+            },
+            {
+              "id": "set-source",
+              "name": "source",
+              "value": "={{ $json.body ? 'webhook' : 'schedule' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-parameters",
+      "name": "Set: Topic & Model",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [680, 400],
+      "notes": "Sets topic from webhook body or uses default. Model can be changed here: 'deepseek/deepseek-chat' or 'google/gemini-flash-1.5'"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "build-prompt",
+              "name": "prompt",
+              "value": "=You are a professional social media manager. Create a short, engaging Facebook post about: {{ $json.topic }}\n\nRequirements:\n- Keep it under 200 characters\n- Include 2-3 relevant emojis\n- Add 3-5 relevant hashtags\n- Use a friendly, marketing tone\n- Make it engaging and shareable\n\nPost:",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "build-prompt",
+      "name": "Set: Build AI Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [900, 400],
+      "notes": "Builds the prompt for the AI with specific instructions for Facebook post format."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "HTTP-Referer",
+              "value": "https://n8n-local"
+            },
+            {
+              "name": "X-Title",
+              "value": "n8n Social Media Agent"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"{{ $json.model }}\",\n  \"messages\": [{\n    \"role\": \"user\",\n    \"content\": \"{{ $json.prompt }}\"\n  }],\n  \"temperature\": 0.8,\n  \"max_tokens\": 300\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "openrouter-api",
+      "name": "HTTP Request: OpenRouter API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "openrouter-credentials",
+          "name": "OpenRouter API Key"
+        }
+      },
+      "notes": "Calls OpenRouter API with the prompt. Uses HTTP Header Auth with key 'Authorization: Bearer {OPENROUTER_API_KEY}'"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract the AI-generated text from OpenRouter response\nconst response = $input.item.json;\n\n// OpenRouter response structure: response.choices[0].message.content\nlet generatedText = '';\n\ntry {\n  if (response.choices && response.choices[0] && response.choices[0].message) {\n    generatedText = response.choices[0].message.content.trim();\n  } else if (response.content) {\n    generatedText = response.content.trim();\n  } else if (typeof response === 'string') {\n    generatedText = response.trim();\n  }\n  \n  // Clean up any markdown formatting if present\n  generatedText = generatedText\n    .replace(/^```[\\s\\S]*?```$/gm, '') // Remove code blocks\n    .replace(/`([^`]+)`/g, '$1') // Remove inline code\n    .replace(/\\*\\*([^*]+)\\*\\*/g, '$1') // Remove bold\n    .replace(/\\*([^*]+)\\*/g, '$1') // Remove italic\n    .trim();\n  \n  if (!generatedText) {\n    throw new Error('No content found in OpenRouter response');\n  }\n  \n  return {\n    json: {\n      postContent: generatedText,\n      originalResponse: response,\n      topic: $('Set: Topic & Model').item.json.topic,\n      model: $('Set: Topic & Model').item.json.model\n    }\n  };\n} catch (error) {\n  throw new Error(`Failed to extract content: ${error.message}`);\n}"
+      },
+      "id": "extract-content",
+      "name": "Code: Extract AI Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 400],
+      "notes": "Extracts the generated text from OpenRouter response structure and cleans it up."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v18.0/{{ $env.FACEBOOK_PAGE_ID }}/feed",
+        "authentication": "none",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.postContent }}"
+            },
+            {
+              "name": "access_token",
+              "value": "={{ $env.FACEBOOK_PAGE_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "facebook-post",
+      "name": "HTTP Request: Post to Facebook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1560, 400],
+      "notes": "Posts the generated content to Facebook Page using Graph API. Uses environment variables for Page ID and Access Token. Access token passed as query parameter."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"success\": true, \"postId\": $json.id, \"content\": $('Code: Extract AI Content').item.json.postContent, \"topic\": $('Set: Topic & Model').item.json.topic } }}"
+      },
+      "id": "webhook-response",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1780, 300],
+      "notes": "Sends success response back to webhook caller with post ID and content."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "check-webhook",
+              "leftValue": "={{ $('Set: Topic & Model').item.json.source }}",
+              "rightValue": "webhook",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "is-webhook",
+      "name": "IF: Is Webhook?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1560, 300],
+      "notes": "Checks if the trigger came from webhook (needs response) or schedule (no response needed). Uses webhook body presence as indicator."
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "log-success",
+              "name": "success",
+              "value": "=true",
+              "type": "string"
+            },
+            {
+              "id": "log-post-id",
+              "name": "postId",
+              "value": "={{ $json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "log-content",
+              "name": "content",
+              "value": "={{ $('Code: Extract AI Content').item.json.postContent }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "log-schedule-post",
+      "name": "Set: Log Schedule Post",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1780, 500],
+      "notes": "Logs successful scheduled post (no webhook response needed for schedule trigger)."
+    }
+  ],
+  "connections": {
+    "Webhook: Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Merge Triggers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule: Daily Post": {
+      "main": [
+        [
+          {
+            "node": "Merge Triggers",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Triggers": {
+      "main": [
+        [
+          {
+            "node": "Set: Topic & Model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set: Topic & Model": {
+      "main": [
+        [
+          {
+            "node": "Set: Build AI Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set: Build AI Prompt": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request: OpenRouter API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request: OpenRouter API": {
+      "main": [
+        [
+          {
+            "node": "Code: Extract AI Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Extract AI Content": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request: Post to Facebook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request: Post to Facebook": {
+      "main": [
+        [
+          {
+            "node": "IF: Is Webhook?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Is Webhook?": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set: Log Schedule Post",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 2,
+  "updatedAt": "2024-01-01T00:00:00.000Z",
+  "versionId": "1"
+}
